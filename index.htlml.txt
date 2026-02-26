@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Fraction Space Rescue</title>
+    <style>
+        body { margin: 0; background: #050510; color: white; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; overflow: hidden; display: flex; justify-content: center; align-items: center; height: 100vh; }
+        #game-container { position: relative; width: 600px; height: 800px; background: radial-gradient(circle at center, #1b2735 0%, #090a0f 100%); border: 4px solid #4a90e2; border-radius: 10px; overflow: hidden; box-shadow: 0 0 20px rgba(74, 144, 226, 0.5); }
+        canvas { display: block; }
+        #ui-layer { position: absolute; top: 0; left: 0; width: 100%; padding: 20px; box-sizing: border-box; pointer-events: none; }
+        .stat { font-size: 24px; margin-bottom: 5px; text-shadow: 2px 2px #000; }
+        #goal-text { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 40px; text-align: center; width: 80%; background: rgba(0,0,0,0.8); padding: 20px; border-radius: 15px; border: 2px solid #fff; display: none; pointer-events: auto; }
+        button { background: #4caf50; color: white; border: none; padding: 15px 30px; font-size: 20px; border-radius: 5px; cursor: pointer; margin-top: 20px; }
+        button:hover { background: #45a049; }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <div id="ui-layer">
+        <div class="stat">Level: <span id="level-val">1</span></div>
+        <div class="stat">Score: <span id="score-val">0</span> / 50</div>
+        <div class="stat">Lives: <span id="lives-val">❤️❤️❤️</span></div>
+        <div id="instruction" style="font-size: 20px; color: #ffeb3b; margin-top: 10px; font-weight: bold;">Mission: Catch 1/2</div>
+    </div>
+
+    <div id="goal-text">
+        <h2 id="modal-title">READY?</h2>
+        <p id="modal-desc">Catch only 1/2 to power the rocket!</p>
+        <button onclick="startGame()">START MISSION</button>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    canvas.width = 600;
+    canvas.height = 800;
+
+    // Game State
+    let score = 0;
+    let level = 1;
+    let lives = 3;
+    let gameActive = false;
+    let items = [];
+    let particles = [];
+    let frame = 0;
+    let spawnRate = 90;
+
+    const player = {
+        x: 275,
+        y: 720,
+        w: 60,
+        h: 60,
+        speed: 8,
+        dx: 0
+    };
+
+    const levels = {
+        1: { target: "Catch 1/2", check: (n, d) => n === 1 && d === 2, desc: "Only 1/2 provides the right fuel!" },
+        2: { target: "Catch Proper Fractions (n < d)", check: (n, d) => n < d, desc: "Avoid improper fractions (where top is bigger)!" },
+        3: { target: "Numerator must be 1", check: (n, d) => n === 1, desc: "Units fractions only! Numerator must be 1." },
+        4: { target: "Denominator must be 4", check: (n, d) => d === 4, desc: "Find the quarters! Denominator must be 4." },
+        5: { target: "SPEED ROUND: Any Proper Fraction", check: (n, d) => n < d, desc: "Quickly! Catch any proper fraction!" }
+    };
+
+    // Input Handling
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowLeft') player.dx = -player.speed;
+        if (e.key === 'ArrowRight') player.dx = player.speed;
+    });
+    document.addEventListener('keyup', (e) => {
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') player.dx = 0;
+    });
+
+    function showModal(title, desc, btnText) {
+        gameActive = false;
+        const modal = document.getElementById('goal-text');
+        document.getElementById('modal-title').innerText = title;
+        document.getElementById('modal-desc').innerText = desc;
+        modal.querySelector('button').innerText = btnText;
+        modal.style.display = 'block';
+    }
+
+    function startGame() {
+        if (lives <= 0 || level > 5) {
+            score = 0; level = 1; lives = 3;
+            updateUI();
+        }
+        document.getElementById('goal-text').style.display = 'none';
+        gameActive = true;
+        items = [];
+        animate();
+    }
+
+    function updateUI() {
+        document.getElementById('score-val').innerText = score;
+        document.getElementById('level-val').innerText = level;
+        document.getElementById('lives-val').innerText = "❤️".repeat(lives);
+        document.getElementById('instruction').innerText = "Mission: " + levels[level].target;
+    }
+
+    function createItem() {
+        let n, d;
+        // Generate random fraction based on level logic to ensure mix of right/wrong
+        if (Math.random() > 0.5) {
+            // Generate a correct one
+            if (level === 1) { n = 1; d = 2; }
+            else if (level === 3) { n = 1; d = Math.floor(Math.random() * 5) + 2; }
+            else if (level === 4) { d = 4; n = Math.floor(Math.random() * 3) + 1; }
+            else { d = Math.floor(Math.random() * 6) + 2; n = Math.floor(Math.random() * (d - 1)) + 1; }
+        } else {
+            // Generate a wrong one
+            n = Math.floor(Math.random() * 9) + 1;
+            d = Math.floor(Math.random() * 5) + 1;
+        }
+
+        items.push({
+            x: Math.random() * (canvas.width - 40) + 20,
+            y: -50,
+            n: n,
+            d: d,
+            speed: 3 + level
+        });
+    }
+
+    function drawSpaceship() {
+        ctx.fillStyle = '#4a90e2';
+        // Body
+        ctx.beginPath();
+        ctx.moveTo(player.x + 30, player.y);
+        ctx.lineTo(player.x + 60, player.y + 60);
+        ctx.lineTo(player.x, player.y + 60);
+        ctx.fill();
+        // Window
+        ctx.fillStyle = '#ade8f4';
+        ctx.beginPath();
+        ctx.arc(player.x + 30, player.y + 35, 10, 0, Math.PI * 2);
+        ctx.fill();
+        // Fire
+        if (frame % 4 > 1) {
+            ctx.fillStyle = '#ff5722';
+            ctx.fillRect(player.x + 20, player.y + 60, 20, 10);
+        }
+    }
+
+    function update() {
+        if (!gameActive) return;
+
+        player.x += player.dx;
+        if (player.x < 0) player.x = 0;
+        if (player.x > canvas.width - player.w) player.x = canvas.width - player.w;
+
+        frame++;
+        if (frame % spawnRate === 0) createItem();
+
+        items.forEach((item, index) => {
+            item.y += item.speed;
+
+            // Collision check
+            if (item.y + 30 > player.y && item.x > player.x && item.x < player.x + player.w) {
+                const isCorrect = levels[level].check(item.n, item.d);
+                if (isCorrect) {
+                    score += 5;
+                    items.splice(index, 1);
+                } else {
+                    lives--;
+                    items.splice(index, 1);
+                    if (lives <= 0) {
+                        showModal("GAME OVER", "The rocket ran out of stable fuel.", "RETRY");
+                    }
+                }
+                updateUI();
+                
+                if (score >= 50) {
+                    if (level < 5) {
+                        level++;
+                        score = 0;
+                        updateUI();
+                        showModal("LEVEL COMPLETE! 🚀", levels[level].desc, "NEXT LEVEL");
+                    } else {
+                        showModal("FRACTION HERO! 🏆", "You saved Ali and reached Earth!", "PLAY AGAIN");
+                    }
+                }
+            }
+
+            if (item.y > canvas.height) items.splice(index, 1);
+        });
+    }
+
+    function draw() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        
+        // Starfield
+        ctx.fillStyle = "white";
+        for(let i=0; i<20; i++) {
+            ctx.fillRect(Math.random()*canvas.width, Math.random()*canvas.height, 2, 2);
+        }
+
+        drawSpaceship();
+
+        items.forEach(item => {
+            ctx.fillStyle = "#fff";
+            ctx.font = "bold 24px Arial";
+            ctx.textAlign = "center";
+            // Draw Fraction Box
+            ctx.strokeStyle = "#4a90e2";
+            ctx.lineWidth = 2;
+            ctx.strokeRect(item.x - 20, item.y - 30, 40, 60);
+            ctx.fillText(item.n, item.x, item.y - 5);
+            ctx.fillRect(item.x - 15, item.y, 30, 2);
+            ctx.fillText(item.d, item.x, item.y + 25);
+        });
+    }
+
+    function animate() {
+        if (!gameActive) return;
+        update();
+        draw();
+        requestAnimationFrame(animate);
+    }
+
+    // Initial Start
+    showModal("FRACTION SPACE RESCUE", levels[1].desc, "BEGIN MISSION");
+
+</script>
+</body>
+</html>
